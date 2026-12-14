@@ -817,4 +817,3 @@ with tab2:
     </script>
     """
     components.html(html_lab_v2, height=310)
-
