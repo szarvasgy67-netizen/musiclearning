@@ -32,20 +32,16 @@ NOTE_SPECS = {
 
 ALL_NOTE_NAMES = list(NOTE_SPECS.keys())
 
-# Külső CDN URL-ek biztonságos összefűzése a böngészős hangmintákhoz
-TONE_CDN = "https://cloudflare.com" + "/ajax/libs/tone/14.8.49/Tone.js"
-SALAMANDER_BASE = "https://github.io" + "/audio/salamander/"
-
-st.title("🎼 Interaktív Kottarajzoló & Koncertzongora Labor")
-st.caption("Valódi koncertzongora hangmintákkal • Élő kurzor-visszajelzéssel • 50 klasszikus zongoraművel")
+st.title("🎼 Interaktív Kottarajzoló & Akusztikus Zongora Labor")
+st.caption("Kattintós kottarajzoló élő kurzorral • Beépített akusztikus zongoramotor • 50 klasszikus zongoramű")
 
 tab1, tab2 = st.tabs([
-    "✏️ 1. Kattintós Kottarajzoló (Valódi hangokkal)",
+    "✏️ 1. Kattintós Kottarajzoló (Élő kurzorral)",
     "🎹 2. Zongora Remix & Kísérletező Labor (50 mű)",
 ])
 
 # ==============================================================================
-# 1. FÜL: KATTINTÓS KOTTARAJZOLÓ VALÓDI HANGMINTÁKKAL
+# 1. FÜL: KATTINTÓS KOTTARAJZOLÓ AKUSZTIKUS ZONGORAHANGGAL
 # ==============================================================================
 with tab1:
     st.header("✏️ Rajzolj a kottára – élőben látod és hallod, melyik hangnál jársz!")
@@ -61,7 +57,7 @@ with tab1:
     with c3:
         wave_choice = st.selectbox(
             "Hangszer hangja:",
-            ["🎹 Koncertzongora (Salamander)", "🎻 Vonós / Cselló", "🎺 Orgona / Rézfúvós"]
+            ["🎹 Akusztikus Zongora", "🎻 Vonós / Cselló", "🎺 Orgona / Rézfúvós"]
         )
 
     clef_val = "treble" if clef_choice.startswith("Violinkulcs") else "bass"
@@ -74,14 +70,13 @@ with tab1:
     }
     beats_val = beats_map[rhythm_choice]
     inst_map = {
-        "🎹 Koncertzongora (Salamander)": "piano",
+        "🎹 Akusztikus Zongora": "piano",
         "🎻 Vonós / Cselló": "strings",
         "🎺 Orgona / Rézfúvós": "organ",
     }
     wave_val = inst_map[wave_choice]
 
     html_editor = f"""
-    <script src="{TONE_CDN}"></script>
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
         <div style="display:flex;gap:10px;align-items:center;">
@@ -105,7 +100,7 @@ with tab1:
 
       <div style="margin-top:12px;font-size:14px;color:#475569;display:flex;justify-content:space-between;">
         <div><b>Berajzolt kotta:</b> <span id="note_sequence_text" style="color:#0f172a;font-weight:600;">(Kattints a kottára a rajzoláshoz!)</span></div>
-        <div id="sample_status" style="color:#16a34a;font-weight:600;">⏳ Zongorahangok betöltése...</div>
+        <div style="color:#16a34a;font-weight:600;">🎹 Beépített akusztikus zongoramotor kész</div>
       </div>
     </div>
 
@@ -114,32 +109,14 @@ with tab1:
       const clef = "{clef_val}";
       const currentBeats = {beats_val};
       const waveType = "{wave_val}";
-      const salamanderUrl = "{SALAMANDER_BASE}";
 
       const canvas = document.getElementById("staff_canvas");
       const ctx2d = canvas.getContext("2d");
       const badge = document.getElementById("hover_badge");
       const seqText = document.getElementById("note_sequence_text");
-      const sampleStatus = document.getElementById("sample_status");
 
       const bottomLineY = 137;
       const halfStepPx = 9;
-
-      const pianoSampler = new Tone.Sampler({{
-        urls: {{
-          A2: "A2.mp3", C3: "C3.mp3", "D#3": "Ds3.mp3", "F#3": "Fs3.mp3",
-          A3: "A3.mp3", C4: "C4.mp3", "D#4": "Ds4.mp3", "F#4": "Fs4.mp3",
-          A4: "A4.mp3", C5: "C5.mp3", "D#5": "Ds5.mp3", "F#5": "Fs5.mp3", A5: "A5.mp3"
-        }},
-        release: 1.2,
-        baseUrl: salamanderUrl,
-        onload: () => {{ sampleStatus.textContent = "🎹 Koncertzongora kész!"; }}
-      }}).toDestination();
-
-      const richSynth = new Tone.PolySynth(Tone.Synth, {{
-        oscillator: {{ type: waveType === "strings" ? "fatsawtooth" : "amsquare" }},
-        envelope: {{ attack: 0.1, decay: 0.3, sustain: 0.6, release: 0.9 }}
-      }}).toDestination();
       const treblePosMap = {{
         "-1": {{ name: "C4 (alsó pótvonal)", short: "C4", midi: 60 }},
         "-0.5": {{ name: "D4 (1. vonal alatt)", short: "D4", midi: 62 }},
@@ -176,18 +153,61 @@ with tab1:
       let notes = [];
       let hoverPos = null;
       let playingIndex = -1;
+      let sharedAudioCtx = null;
 
-      function midiToNoteName(midi) {{
-        return Tone.Frequency(midi, "midi").toNote();
+      function getAudioCtx() {{
+        if (!sharedAudioCtx) {{
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          sharedAudioCtx = new AudioCtx();
+        }}
+        if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
+        return sharedAudioCtx;
       }}
 
-      async function playSingleTone(midi, durationSec = 0.5) {{
-        await Tone.start();
-        const noteName = midiToNoteName(midi);
-        if (waveType === "piano" && pianoSampler.loaded) {{
-          pianoSampler.triggerAttackRelease(noteName, durationSec);
+      function midiToFreq(midi) {{
+        return 440 * Math.pow(2, (midi - 69) / 12);
+      }}
+
+      function triggerInstrumentNote(actx, midi, startTime, durationSec, mode) {{
+        const freq = midiToFreq(midi);
+        const masterGain = actx.createGain();
+        masterGain.connect(actx.destination);
+
+        if (mode === "piano") {{
+          const partials = [
+            {{ ratio: 1, amp: 0.24, type: "triangle" }},
+            {{ ratio: 2, amp: 0.10, type: "sine" }},
+            {{ ratio: 3, amp: 0.04, type: "sine" }}
+          ];
+          partials.forEach(p => {{
+            const osc = actx.createOscillator();
+            const g = actx.createGain();
+            osc.type = p.type;
+            osc.frequency.setValueAtTime(freq * p.ratio, startTime);
+            g.gain.setValueAtTime(0.0001, startTime);
+            g.gain.linearRampToValueAtTime(p.amp, startTime + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.45);
+            osc.connect(g);
+            g.connect(masterGain);
+            osc.start(startTime);
+            osc.stop(startTime + durationSec + 0.5);
+          }});
         }} else {{
-          richSynth.triggerAttackRelease(noteName, durationSec);
+          const osc = actx.createOscillator();
+          osc.type = mode === "strings" ? "sawtooth" : "square";
+          osc.frequency.setValueAtTime(freq, startTime);
+          const filter = actx.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(mode === "strings" ? 1400 : 1900, startTime);
+
+          masterGain.gain.setValueAtTime(0.0001, startTime);
+          masterGain.gain.linearRampToValueAtTime(0.16, startTime + 0.08);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.2);
+
+          osc.connect(filter);
+          filter.connect(masterGain);
+          osc.start(startTime);
+          osc.stop(startTime + durationSec + 0.25);
         }}
       }}
 
@@ -319,7 +339,8 @@ with tab1:
         const info = activeMap[String(pos)];
         if (info) {{
           notes.push({{ pos: pos, beats: currentBeats, name: info.name, short: info.short, midi: info.midi }});
-          playSingleTone(info.midi, 0.5);
+          const actx = getAudioCtx();
+          triggerInstrumentNote(actx, info.midi, actx.currentTime, 0.45, waveType);
           render();
         }}
       }});
@@ -327,27 +348,22 @@ with tab1:
       document.getElementById("btn_undo").onclick = () => {{ notes.pop(); playingIndex = -1; render(); }};
       document.getElementById("btn_clear").onclick = () => {{ notes = []; playingIndex = -1; render(); }};
 
-      document.getElementById("btn_play").onclick = async () => {{
+      document.getElementById("btn_play").onclick = () => {{
         if (notes.length === 0) return;
-        await Tone.start();
-        let t = Tone.now() + 0.05;
+        const actx = getAudioCtx();
+        let t = actx.currentTime + 0.05;
         const beatSec = 0.48;
 
         notes.forEach((n, idx) => {{
-          const dur = Math.max(0.22, n.beats * beatSec * 0.95);
-          const noteName = midiToNoteName(n.midi);
-          if (waveType === "piano" && pianoSampler.loaded) {{
-            pianoSampler.triggerAttackRelease(noteName, dur, t);
-          }} else {{
-            richSynth.triggerAttackRelease(noteName, dur, t);
-          }}
+          const dur = Math.max(0.2, n.beats * beatSec * 0.92);
+          triggerInstrumentNote(actx, n.midi, t, dur, waveType);
 
-          const ms = (t - Tone.now()) * 1000;
+          const ms = (t - actx.currentTime) * 1000;
           setTimeout(() => {{ playingIndex = idx; render(); }}, Math.max(0, ms));
           t += n.beats * beatSec;
         }});
 
-        const endMs = (t - Tone.now()) * 1000;
+        const endMs = (t - actx.currentTime) * 1000;
         setTimeout(() => {{ playingIndex = -1; render(); }}, Math.max(0, endMs + 60));
       }};
 
@@ -362,7 +378,7 @@ with tab1:
 # ==============================================================================
 with tab2:
     st.header("🎹 Zongora Remix & Kísérletező Labor (50 mű)")
-    st.write("Válassz egy zongoraművet, írd át a hangjait vagy ritmusát (triolák, nyújtások), és hallgasd meg valódi koncertzongorán!")
+    st.write("Válassz egy zongoraművet, írd át a hangjait vagy ritmusát (triolák, nyújtások), és hallgasd meg az eredetit vs. módosítottat!")
 
     f1, f2 = st.columns([1, 2])
     with f1:
@@ -451,8 +467,7 @@ with tab2:
 
         with row_cols[5]:
             st.caption(f"Aktuális: **{st.session_state.mod_notes[idx]['note']}** ({st.session_state.mod_notes[idx]['beats']}ü)")
-
-    # --- VALÓDI KONCERTZONGORÁS KOTTAMEGJELENÍTÉS + EREDETI VS. MÓDOSÍTOTT LEJÁTSZÓ ---
+    # --- AKUSZTIKUS ZONGORÁS KOTTAMEGJELENÍTÉS + EREDETI VS. MÓDOSÍTOTT LEJÁTSZÓ ---
     orig_payload = [
         {"note": n, "beats": float(b), "midi": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["midi"], "pos": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["pos"]}
         for n, b in orig_notes
@@ -472,7 +487,6 @@ with tab2:
     tempo_val = int(st.session_state.mod_tempo)
 
     html_lab = f"""
-    <script src="{TONE_CDN}"></script>
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;margin-top:14px;">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
         <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
@@ -483,7 +497,7 @@ with tab2:
             ✨ Módosított verzió lejátszása
           </button>
         </div>
-        <span id="lab_status" style="font-size:14px;font-weight:600;color:#16a34a;">⏳ Koncertzongora betöltése...</span>
+        <span id="lab_status" style="font-size:14px;font-weight:600;color:#16a34a;">🎹 Akusztikus zongora kész ({tempo_val} BPM)</span>
       </div>
 
       <canvas id="lab_canvas" width="920" height="225" style="width:100%;height:225px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block;"></canvas>
@@ -494,7 +508,6 @@ with tab2:
       const origNotes = {orig_json};
       const modNotes = {mod_json};
       const tempo = {tempo_val};
-      const salamanderUrl = "{SALAMANDER_BASE}";
 
       const canvas = document.getElementById("lab_canvas");
       const ctx2d = canvas.getContext("2d");
@@ -504,21 +517,41 @@ with tab2:
 
       let activeMode = "mod";
       let activeIdx = -1;
+      let sharedAudioCtx = null;
 
-      const pianoSampler = new Tone.Sampler({{
-        urls: {{
-          A2: "A2.mp3", C3: "C3.mp3", "D#3": "Ds3.mp3", "F#3": "Fs3.mp3",
-          A3: "A3.mp3", C4: "C4.mp3", "D#4": "Ds4.mp3", "F#4": "Fs4.mp3",
-          A4: "A4.mp3", C5: "C5.mp3", "D#5": "Ds5.mp3", "F#5": "Fs5.mp3",
-          A5: "A5.mp3", C6: "C6.mp3"
-        }},
-        release: 1.3,
-        baseUrl: salamanderUrl,
-        onload: () => {{ statusEl.textContent = "🎹 Koncertzongora kész (" + tempo + " BPM)"; }}
-      }}).toDestination();
+      function getAudioCtx() {{
+        if (!sharedAudioCtx) {{
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          sharedAudioCtx = new AudioCtx();
+        }}
+        if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
+        return sharedAudioCtx;
+      }}
 
-      function midiToNoteName(midi) {{
-        return Tone.Frequency(midi, "midi").toNote();
+      function midiToFreq(midi) {{
+        return 440 * Math.pow(2, (midi - 69) / 12);
+      }}
+
+      function triggerPianoNote(actx, midi, startTime, durationSec) {{
+        const freq = midiToFreq(midi);
+        const partials = [
+          {{ ratio: 1, amp: 0.24, type: "triangle" }},
+          {{ ratio: 2, amp: 0.10, type: "sine" }},
+          {{ ratio: 3, amp: 0.04, type: "sine" }}
+        ];
+        partials.forEach(p => {{
+          const osc = actx.createOscillator();
+          const g = actx.createGain();
+          osc.type = p.type;
+          osc.frequency.setValueAtTime(freq * p.ratio, startTime);
+          g.gain.setValueAtTime(0.0001, startTime);
+          g.gain.linearRampToValueAtTime(p.amp, startTime + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec + 0.45);
+          osc.connect(g);
+          g.connect(actx.destination);
+          osc.start(startTime);
+          osc.stop(startTime + durationSec + 0.5);
+        }});
       }}
 
       function renderLab() {{
@@ -601,33 +634,30 @@ with tab2:
         }});
       }}
 
-      async function playSequence(mode) {{
+      function playSequence(mode) {{
         activeMode = mode;
         const list = mode === "orig" ? origNotes : modNotes;
         if (!list.length) return;
 
-        await Tone.start();
+        const actx = getAudioCtx();
         const beatSec = 60.0 / tempo;
-        let t = Tone.now() + 0.08;
+        let t = actx.currentTime + 0.06;
 
-        statusEl.textContent = mode === "orig" ? "🎼 Eredeti darab szól (koncertzongora)..." : "✨ Módosított verzió szól...";
+        statusEl.textContent = mode === "orig" ? "🎼 Eredeti darab szól..." : "✨ Módosított verzió szól...";
 
         list.forEach((n, idx) => {{
-          const dur = Math.max(0.18, n.beats * beatSec * 0.95);
-          const noteName = midiToNoteName(n.midi);
-          if (pianoSampler.loaded) {{
-            pianoSampler.triggerAttackRelease(noteName, dur, t);
-          }}
+          const dur = Math.max(0.16, n.beats * beatSec * 0.92);
+          triggerPianoNote(actx, n.midi, t, dur);
 
-          const ms = (t - Tone.now()) * 1000;
+          const ms = (t - actx.currentTime) * 1000;
           setTimeout(() => {{ activeIdx = idx; renderLab(); }}, Math.max(0, ms));
           t += n.beats * beatSec;
         }});
 
-        const totalMs = (t - Tone.now()) * 1000;
+        const totalMs = (t - actx.currentTime) * 1000;
         setTimeout(() => {{
           activeIdx = -1;
-          statusEl.textContent = "🎹 Koncertzongora kész (" + tempo + " BPM)";
+          statusEl.textContent = "🎹 Akusztikus zongora kész (" + tempo + " BPM)";
           renderLab();
         }}, Math.max(0, totalMs + 80));
       }}
