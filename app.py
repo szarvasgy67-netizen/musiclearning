@@ -440,9 +440,6 @@ with tab2:
         orig_raw = list(piece_data["notes"])
         base_tempo = piece_data["tempo"]
 
-    orig_raw = list(piece_data["notes"])
-    base_tempo = piece_data["tempo"]
-
     # Darab inicializálása (1.0 ütemes alapegységekre / rugalmas listára)
     if "active_piece_v2" not in st.session_state or st.session_state.active_piece_v2 != selected_piece_name:
         st.session_state.active_piece_v2 = selected_piece_name
