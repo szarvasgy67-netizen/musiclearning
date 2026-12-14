@@ -374,11 +374,11 @@ with tab1:
     components.html(html_editor, height=345)
 
 # ==============================================================================
-# 2. FÜL: ZONGORA REMIX & KÍSÉRLETEZŐ LABOR (50 MŰ)
+# 2. FÜL: ZENEI ADALÉKANYAG-RAKTÁR & ÜTEMHATÁR-ŐRZŐ LABOR
 # ==============================================================================
 with tab2:
-    st.header("🎹 Zongora Remix & Kísérletező Labor (50 mű)")
-    st.write("Válassz egy zongoraművet, írd át a hangjait vagy ritmusát (triolák, nyújtások), és hallgasd meg az eredetit vs. módosítottat!")
+    st.header("📦 Zenei Adalékanyag-Raktár & Ütemhatár-Őrző Labor")
+    st.write("Bármilyen zenei adalékanyagot (szünetet, triolát, nyújtást, nyolcadokat) betehetsz a kottába, de **a rendszer nem engedi, hogy kiszaladj a 4/4-es ütemből**!")
 
     f1, f2 = st.columns([1, 2])
     with f1:
@@ -391,128 +391,230 @@ with tab2:
         selected_piece_name = st.selectbox("Válassz zongoraművet:", filtered_names)
 
     piece_data = PIANO_PIECES[selected_piece_name]
-    orig_notes = list(piece_data["notes"])
+    orig_raw = list(piece_data["notes"])
     base_tempo = piece_data["tempo"]
 
-    if "active_piece" not in st.session_state or st.session_state.active_piece != selected_piece_name:
-        st.session_state.active_piece = selected_piece_name
-        st.session_state.mod_notes = [{"note": n, "beats": float(b)} for n, b in orig_notes]
-        st.session_state.mod_tempo = base_tempo
+    # Darab inicializálása (1.0 ütemes alapegységekre / rugalmas listára)
+    if "active_piece_v2" not in st.session_state or st.session_state.active_piece_v2 != selected_piece_name:
+        st.session_state.active_piece_v2 = selected_piece_name
+        st.session_state.orig_list_v2 = [{"note": n, "beats": float(b), "is_rest": False} for n, b in orig_raw]
+        st.session_state.mod_list_v2 = [{"note": n, "beats": float(b), "is_rest": False} for n, b in orig_raw]
+        st.session_state.mod_tempo_v2 = base_tempo
+        st.session_state.selected_slot = 0
 
-    col_t1, col_t2, col_t3 = st.columns([2, 1, 1])
-    with col_t1:
-        st.session_state.mod_tempo = st.slider("Tempó (BPM):", min_value=50, max_value=190, value=st.session_state.mod_tempo)
-    with col_t2:
+    orig_total_beats = round(sum(x["beats"] for x in st.session_state.orig_list_v2), 2)
+    cur_total_beats = round(sum(x["beats"] for x in st.session_state.mod_list_v2), 2)
+    free_beats = round(orig_total_beats - cur_total_beats, 2)
+
+    # Felső kontroll és Ütem-Mérleg
+    m_col1, m_col2, m_col3 = st.columns([2, 1.5, 1])
+    with m_col1:
+        st.session_state.mod_tempo_v2 = st.slider("Tempó (BPM):", 50, 190, st.session_state.mod_tempo_v2)
+    with m_col2:
+        if abs(free_beats) < 0.03:
+            st.success(f"⚖️ **Ütem-mérleg: {cur_total_beats} / {orig_total_beats} ütem (Pontos!)**")
+        else:
+            st.warning(f"⚖️ **Ütem-mérleg: {cur_total_beats} / {orig_total_beats} ütem (Szabad hely: {free_beats} ü)**")
+    with m_col3:
         if st.button("🔄 Eredeti visszaállítása", use_container_width=True):
-            st.session_state.mod_notes = [{"note": n, "beats": float(b)} for n, b in orig_notes]
-            st.session_state.mod_tempo = base_tempo
+            st.session_state.mod_list_v2 = [dict(x) for x in st.session_state.orig_list_v2]
+            st.session_state.mod_tempo_v2 = base_tempo
+            st.session_state.selected_slot = 0
             st.rerun()
-    with col_t3:
-        st.metric("Eredeti tempó", f"{base_tempo} BPM")
 
-    st.subheader("🛠️ Beleavatkozás a darabba (hang, ritmus, triola, nyújtás)")
+    st.divider()
 
-    rhythm_presets = {
-        "Nyolcad (0.5)": 0.5,
-        "Negyed (1.0)": 1.0,
-        "Fél (2.0)": 2.0,
-        "Nyújtott fél (3.0)": 3.0,
-        "Egész (4.0)": 4.0,
-        "Triola (0.33)": 0.33,
-    }
+    # Kétoszlopos elrendezés: Balra a kotta elemei, Jobbra az Adalékanyag-Raktár
+    left_col, right_col = st.columns([1.3, 1.7])
 
-    for idx, item in enumerate(st.session_state.mod_notes):
-        orig_n, orig_b = orig_notes[idx]
-        cur_n = item["note"]
-        cur_b = item["beats"]
-        changed = (cur_n != orig_n) or (abs(cur_b - orig_b) > 0.02)
+    with left_col:
+        st.subheader("1. Válassz ki egy hangjegyet a darabból:")
+        slot_labels = []
+        for i, item in enumerate(st.session_state.mod_list_v2):
+            icon = "🤫 SZÜNET" if item["is_rest"] else f"🎵 {item['note']}"
+            b_txt = "triola (0.33ü)" if abs(item["beats"] - 0.33) < 0.02 else f"{item['beats']} ü"
+            slot_labels.append(f"#{i+1}: {icon} — [{b_txt}]")
 
-        row_cols = st.columns([1.2, 2.2, 2.4, 1.3, 1.3, 1.6])
-        with row_cols[0]:
-            tag = "✨ Mód." if changed else "🎼 Ered."
-            st.markdown(f"**#{idx + 1}** {tag}<br><small>Ered: `{orig_n}` ({orig_b}ü)</small>", unsafe_allow_html=True)
+        safe_slot = min(st.session_state.selected_slot, len(slot_labels) - 1)
+        picked_label = st.radio("Kattints a módosítandó pozícióra:", slot_labels, index=safe_slot)
+        st.session_state.selected_slot = slot_labels.index(picked_label)
 
-        with row_cols[1]:
-            safe_idx = ALL_NOTE_NAMES.index(cur_n) if cur_n in ALL_NOTE_NAMES else 0
-            new_note = st.selectbox(
-                f"Hang #{idx + 1}",
-                ALL_NOTE_NAMES,
-                index=safe_idx,
-                key=f"note_{selected_piece_name}_{idx}",
-                label_visibility="collapsed",
-            )
-            st.session_state.mod_notes[idx]["note"] = new_note
+    with right_col:
+        idx = st.session_state.selected_slot
+        cur_item = st.session_state.mod_list_v2[idx]
+        cur_beats = cur_item["beats"]
+        # Mennyi ütemidő áll rendelkezésre ezen a helyen összesen (a jelenlegi hang + szabad ütemrész):
+        available_space = round(cur_beats + free_beats, 2)
 
-        with row_cols[2]:
-            preset_keys = list(rhythm_presets.keys())
-            closest_key = min(preset_keys, key=lambda k: abs(rhythm_presets[k] - cur_b))
-            new_preset = st.selectbox(
-                f"Ritmus #{idx + 1}",
-                preset_keys,
-                index=preset_keys.index(closest_key),
-                key=f"rhythm_{selected_piece_name}_{idx}",
-                label_visibility="collapsed",
-            )
-            st.session_state.mod_notes[idx]["beats"] = rhythm_presets[new_preset]
+        st.subheader(f"2. Adalékanyag-Raktár (#{idx+1}. pozícióhoz)")
+        st.caption(f"Ezen a helyen rendelkezésre álló ritmuskeret: **{available_space} ütem** (ami ennél hosszabb, azt a rendszer letiltja!).")
 
-        with row_cols[3]:
-            if st.button("🎶 Triola", key=f"trip_{selected_piece_name}_{idx}", use_container_width=True):
-                st.session_state.mod_notes[idx]["beats"] = 0.33
+        # --- ADALÉKANYAG A: HANGMAGASSÁG / SZÜNET ---
+        c_p1, c_p2 = st.columns(2)
+        with c_p1:
+            if not cur_item["is_rest"]:
+                cur_n_idx = ALL_NOTE_NAMES.index(cur_item["note"]) if cur_item["note"] in ALL_NOTE_NAMES else 0
+                new_n = st.selectbox("Hangmagasság cseréje:", ALL_NOTE_NAMES, index=cur_n_idx, key=f"v2_pitch_{idx}_{len(st.session_state.mod_list_v2)}")
+                if new_n != cur_item["note"]:
+                    st.session_state.mod_list_v2[idx]["note"] = new_n
+                    st.rerun()
+            else:
+                st.info("Ez jelenleg egy **Szünet** (csend).")
+
+        with c_p2:
+            st.write("")
+            if not cur_item["is_rest"]:
+                if st.button("🤫 Átváltás SZÜNETRE (ugyanennyi ütem)", use_container_width=True):
+                    st.session_state.mod_list_v2[idx]["is_rest"] = True
+                    st.rerun()
+            else:
+                if st.button("🎵 Visszaállítás HANGJEGYRE (C4)", use_container_width=True):
+                    st.session_state.mod_list_v2[idx]["is_rest"] = False
+                    st.session_state.mod_list_v2[idx]["note"] = "C4"
+                    st.rerun()
+
+        st.markdown("**Ritmus-adalékanyagok (csak a beleférők aktívak!):**")
+
+        # --- ADALÉKANYAG B: ÜTEM-SEMLEGES FELBONTÁSOK (TRIOLA / NYOLCADOK) ---
+        b_col1, b_col2 = st.columns(2)
+        with b_col1:
+            # 1.0 ütemes negyed felbontása 3 db 0.33-as triolára (összeg marad 1.0!)
+            can_triplet = (abs(cur_beats - 1.0) < 0.05) and (not cur_item["is_rest"])
+            if st.button(
+                "🎶 Triola-csoport (3 × 0.33 = 1.0 ü)",
+                disabled=not can_triplet,
+                use_container_width=True,
+                help="Egy 1.0 ütemes negyed hangot 3 gyors triolára bont szét – így nem csúszik el az ütem!"
+            ):
+                base_n = cur_item["note"]
+                n_idx = ALL_NOTE_NAMES.index(base_n) if base_n in ALL_NOTE_NAMES else 12
+                up_n = ALL_NOTE_NAMES[min(len(ALL_NOTE_NAMES) - 1, n_idx + 2)]
+                triplet_block = [
+                    {"note": base_n, "beats": 0.33, "is_rest": False},
+                    {"note": up_n, "beats": 0.34, "is_rest": False},
+                    {"note": base_n, "beats": 0.33, "is_rest": False},
+                ]
+                st.session_state.mod_list_v2 = (
+                    st.session_state.mod_list_v2[:idx] + triplet_block + st.session_state.mod_list_v2[idx + 1:]
+                )
                 st.rerun()
 
-        with row_cols[4]:
-            if st.button("〰️ Nyújt (+1ü)", key=f"ext_{selected_piece_name}_{idx}", use_container_width=True):
-                st.session_state.mod_notes[idx]["beats"] = round(min(6.0, st.session_state.mod_notes[idx]["beats"] + 1.0), 2)
+        with b_col2:
+            # Felbontás 2 fél-idős hangra (pl. 1.0 -> 0.5 + 0.5)
+            can_split = (cur_beats >= 0.5) and (not cur_item["is_rest"])
+            half_b = round(cur_beats / 2.0, 2)
+            if st.button(
+                f"♪♪ Kettébontás (2 × {half_b} ü)",
+                disabled=not can_split,
+                use_container_width=True,
+                help="Kettévágja a hangot két feleolyan hosszú hangra – az ütemidő pontosan ugyanannyi marad!"
+            ):
+                split_block = [
+                    {"note": cur_item["note"], "beats": half_b, "is_rest": False},
+                    {"note": cur_item["note"], "beats": half_b, "is_rest": False},
+                ]
+                st.session_state.mod_list_v2 = (
+                    st.session_state.mod_list_v2[:idx] + split_block + st.session_state.mod_list_v2[idx + 1:]
+                )
                 st.rerun()
 
-        with row_cols[5]:
-            st.caption(f"Aktuális: **{st.session_state.mod_notes[idx]['note']}** ({st.session_state.mod_notes[idx]['beats']}ü)")
-    # --- AKUSZTIKUS ZONGORÁS KOTTAMEGJELENÍTÉS + EREDETI VS. MÓDOSÍTOTT LEJÁTSZÓ ---
-    orig_payload = [
-        {"note": n, "beats": float(b), "midi": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["midi"], "pos": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["pos"]}
-        for n, b in orig_notes
-    ]
-    mod_payload = [
+        # --- ADALÉKANYAG C: NYÚJTÁS ÉS HOSSZÚSÁG MÓDOSÍTÁS (ÜTEMHATÁR ELLENŐRZÉSSEL!) ---
+        r_col1, r_col2, r_col3 = st.columns(3)
+        with r_col1:
+            # Nyújtás (+0.5 ütem ponttal): csak ha van szabad hely VAGY a következő hangból le tud venni 0.5-öt!
+            has_next_donor = (idx + 1 < len(st.session_state.mod_list_v2)) and (st.session_state.mod_list_v2[idx + 1]["beats"] > 0.5)
+            can_extend = (free_beats >= 0.48) or has_next_donor
+            if st.button(
+                "♩. Nyújtás (+0.5 ü pont)",
+                disabled=not can_extend,
+                use_container_width=True,
+                help="Megnyújtja a hangot +0.5 ütemmel (ponttal). Ha nincs szabad hely, a következő hangból vesz el 0.5 ütemet, hogy az ütemben maradj!"
+            ):
+                if free_beats >= 0.48:
+                    st.session_state.mod_list_v2[idx]["beats"] = round(cur_beats + 0.5, 2)
+                elif has_next_donor:
+                    st.session_state.mod_list_v2[idx]["beats"] = round(cur_beats + 0.5, 2)
+                    st.session_state.mod_list_v2[idx + 1]["beats"] = round(st.session_state.mod_list_v2[idx + 1]["beats"] - 0.5, 2)
+                st.rerun()
+
+        with r_col2:
+            # Rövidítés (-0.5 ütem -> felszabadít 0.5 ütemet a raktárba!)
+            can_shorten = cur_beats > 0.5
+            if st.button(
+                "✂️ Rövidítés (-0.5 ü)",
+                disabled=not can_shorten,
+                use_container_width=True,
+                help="Lerövidíti a hangot 0.5 ütemmel, így felszabadul 0.5 ütemnyi hely a mérlegben!"
+            ):
+                st.session_state.mod_list_v2[idx]["beats"] = round(cur_beats - 0.5, 2)
+                st.rerun()
+
+        with r_col3:
+            # Szabad hely kitöltése szünettel
+            if st.button(
+                f"➕ Szünet beszúrása ({free_beats} ü)",
+                disabled=(free_beats < 0.24),
+                use_container_width=True,
+                help="A felszabadult ütemidőt pontosan kitölti egy szünetjellel!"
+            ):
+                st.session_state.mod_list_v2.insert(idx + 1, {"note": "C4", "beats": free_beats, "is_rest": True})
+                st.rerun()
+    st.divider()
+    st.subheader("🎼 Kotta & Zongora Lejátszó (Eredeti vs. Adalékanyagokkal módosított)")
+
+    orig_payload_v2 = [
         {
-            "note": item["note"],
-            "beats": float(item["beats"]),
-            "midi": NOTE_SPECS.get(item["note"], NOTE_SPECS["C4"])["midi"],
-            "pos": NOTE_SPECS.get(item["note"], NOTE_SPECS["C4"])["pos"],
+            "note": x["note"],
+            "beats": float(x["beats"]),
+            "is_rest": bool(x["is_rest"]),
+            "midi": NOTE_SPECS.get(x["note"], NOTE_SPECS["C4"])["midi"],
+            "pos": NOTE_SPECS.get(x["note"], NOTE_SPECS["C4"])["pos"],
         }
-        for item in st.session_state.mod_notes
+        for x in st.session_state.orig_list_v2
+    ]
+    mod_payload_v2 = [
+        {
+            "note": x["note"],
+            "beats": float(x["beats"]),
+            "is_rest": bool(x["is_rest"]),
+            "midi": NOTE_SPECS.get(x["note"], NOTE_SPECS["C4"])["midi"],
+            "pos": NOTE_SPECS.get(x["note"], NOTE_SPECS["C4"])["pos"],
+        }
+        for x in st.session_state.mod_list_v2
     ]
 
-    orig_json = json.dumps(orig_payload)
-    mod_json = json.dumps(mod_payload)
-    tempo_val = int(st.session_state.mod_tempo)
+    orig_json_v2 = json.dumps(orig_payload_v2)
+    mod_json_v2 = json.dumps(mod_payload_v2)
+    tempo_v2 = int(st.session_state.mod_tempo_v2)
 
-    html_lab = f"""
-    <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;margin-top:14px;">
+    html_lab_v2 = f"""
+    <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
         <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-          <button id="play_orig" style="background:#334155;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
+          <button id="v2_play_orig" style="background:#334155;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
             🎼 Eredeti darab lejátszása
           </button>
-          <button id="play_mod" style="background:#7c3aed;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
+          <button id="v2_play_mod" style="background:#7c3aed;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
             ✨ Módosított verzió lejátszása
           </button>
         </div>
-        <span id="lab_status" style="font-size:14px;font-weight:600;color:#16a34a;">🎹 Akusztikus zongora kész ({tempo_val} BPM)</span>
+        <span id="v2_status" style="font-size:14px;font-weight:600;color:#16a34a;">🎹 Zongora kész ({tempo_v2} BPM) • • = nyújtás • 3 = triola • 𝄽 = szünet</span>
       </div>
 
-      <canvas id="lab_canvas" width="920" height="225" style="width:100%;height:225px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block;"></canvas>
+      <canvas id="v2_canvas" width="960" height="240" style="width:100%;height:240px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block;"></canvas>
     </div>
 
     <script>
     (function() {{
-      const origNotes = {orig_json};
-      const modNotes = {mod_json};
-      const tempo = {tempo_val};
+      const origList = {orig_json_v2};
+      const modList = {mod_json_v2};
+      const tempo = {tempo_v2};
 
-      const canvas = document.getElementById("lab_canvas");
+      const canvas = document.getElementById("v2_canvas");
       const ctx2d = canvas.getContext("2d");
-      const statusEl = document.getElementById("lab_status");
-      const bottomLineY = 132;
+      const statusEl = document.getElementById("v2_status");
+
+      const bottomLineY = 135;
       const halfStepPx = 8.5;
 
       let activeMode = "mod";
@@ -554,89 +656,130 @@ with tab2:
         }});
       }}
 
-      function renderLab() {{
+      function renderV2() {{
         ctx2d.clearRect(0, 0, canvas.width, canvas.height);
 
+        // 5 kottavonal
         ctx2d.strokeStyle = "#475569";
         ctx2d.lineWidth = 1.5;
         for (let i = 0; i < 5; i++) {{
-          const y = 64 + i * 17;
-          ctx2d.beginPath(); ctx2d.moveTo(25, y); ctx2d.lineTo(895, y); ctx2d.stroke();
+          const y = 67 + i * 17;
+          ctx2d.beginPath(); ctx2d.moveTo(25, y); ctx2d.lineTo(935, y); ctx2d.stroke();
         }}
 
+        // Violinkulcs
         ctx2d.fillStyle = "#0f172a";
         ctx2d.font = "58px serif";
-        ctx2d.fillText("𝄞", 32, 122);
+        ctx2d.textAlign = "left";
+        ctx2d.fillText("𝄞", 32, 125);
 
-        const list = activeMode === "orig" ? origNotes : modNotes;
-        let x = 105;
+        const list = activeMode === "orig" ? origList : modList;
+        const stepX = Math.min(72, Math.max(42, 810 / Math.max(list.length, 1)));
+        let x = 100;
 
-        list.forEach((n, i) => {{
-          const isDiff = (n.note !== origNotes[i].note) || (Math.abs(n.beats - origNotes[i].beats) > 0.02);
+        list.forEach((item, i) => {{
+          const origItem = origList[i];
+          const isDiff = origItem
+            ? (item.note !== origItem.note || item.is_rest !== origItem.is_rest || Math.abs(item.beats - origItem.beats) > 0.02)
+            : true;
           const isPlaying = i === activeIdx;
           const color = isPlaying ? "#ea580c" : (activeMode === "mod" && isDiff ? "#7c3aed" : "#0f172a");
-          const cy = bottomLineY - (n.pos * 2 * halfStepPx);
 
           if (isPlaying) {{
             ctx2d.fillStyle = "#ffedd5";
-            ctx2d.fillRect(x - 20, 30, 40, 155);
+            ctx2d.fillRect(x - 18, 30, 36, 165);
           }}
 
           ctx2d.strokeStyle = color;
           ctx2d.fillStyle = color;
           ctx2d.lineWidth = 2;
-
-          if (n.pos <= -2.0) {{
-            for (let p = -2.0; p >= n.pos; p -= 1.0) {{
-              const ly = bottomLineY - (p * 2 * halfStepPx);
-              ctx2d.beginPath(); ctx2d.moveTo(x - 15, ly); ctx2d.lineTo(x + 15, ly); ctx2d.stroke();
-            }}
-          }}
-          if (n.pos >= 5.0) {{
-            for (let p = 5.0; p <= n.pos; p += 1.0) {{
-              const ly = bottomLineY - (p * 2 * halfStepPx);
-              ctx2d.beginPath(); ctx2d.moveTo(x - 15, ly); ctx2d.lineTo(x + 15, ly); ctx2d.stroke();
-            }}
-          }}
-
-          const hollow = n.beats >= 2.0;
-          ctx2d.beginPath();
-          ctx2d.ellipse(x, cy, 9.5, 7, -0.2, 0, Math.PI * 2);
-          if (hollow) {{
-            ctx2d.fillStyle = "#ffffff";
-            ctx2d.fill();
-            ctx2d.stroke();
-          }} else {{
-            ctx2d.fill();
-          }}
-
-          if (n.beats < 4.0) {{
-            const up = cy >= 98;
-            const sx = up ? x + 8.8 : x - 8.8;
-            const sy2 = up ? cy - 38 : cy + 38;
-            ctx2d.beginPath(); ctx2d.moveTo(sx, cy); ctx2d.lineTo(sx, sy2); ctx2d.stroke();
-            if (n.beats <= 0.5) {{
-              const fy = up ? sy2 + 10 : sy2 - 10;
-              ctx2d.beginPath(); ctx2d.moveTo(sx, sy2); ctx2d.lineTo(sx + 9, fy); ctx2d.stroke();
-            }}
-          }}
-
-          ctx2d.fillStyle = color;
-          ctx2d.font = "bold 12px sans-serif";
           ctx2d.textAlign = "center";
-          ctx2d.fillText(n.note, x, 182);
 
-          ctx2d.fillStyle = "#64748b";
-          ctx2d.font = "10.5px sans-serif";
-          ctx2d.fillText(n.beats === 0.33 ? "triola" : (n.beats + "ü"), x, 199);
+          const isTriplet = Math.abs(item.beats - 0.33) < 0.03 || Math.abs(item.beats - 0.34) < 0.03;
+          const isDotted = Math.abs(item.beats - 1.5) < 0.03 || Math.abs(item.beats - 3.0) < 0.03;
 
-          x += Math.min(82, Math.max(58, 760 / Math.max(list.length, 1)));
+          if (item.is_rest) {{
+            // Szünetjel kirajzolása (középen a vonalrendszerben)
+            ctx2d.font = "bold 28px serif";
+            ctx2d.fillText("𝄽", x, 108);
+            ctx2d.font = "bold 11px sans-serif";
+            ctx2d.fillText("SZÜNET", x, 190);
+            ctx2d.fillStyle = "#64748b";
+            ctx2d.font = "10px sans-serif";
+            ctx2d.fillText(item.beats + "ü", x, 207);
+          }} else {{
+            const cy = bottomLineY - (item.pos * 2 * halfStepPx);
+
+            // Pótvonalak
+            if (item.pos <= -2.0) {{
+              for (let p = -2.0; p >= item.pos; p -= 1.0) {{
+                const ly = bottomLineY - (p * 2 * halfStepPx);
+                ctx2d.beginPath(); ctx2d.moveTo(x - 14, ly); ctx2d.lineTo(x + 14, ly); ctx2d.stroke();
+              }}
+            }}
+            if (item.pos >= 5.0) {{
+              for (let p = 5.0; p <= item.pos; p += 1.0) {{
+                const ly = bottomLineY - (p * 2 * halfStepPx);
+                ctx2d.beginPath(); ctx2d.moveTo(x - 14, ly); ctx2d.lineTo(x + 14, ly); ctx2d.stroke();
+              }}
+            }}
+
+            // Hangfej
+            const hollow = item.beats >= 2.0 && !isDotted;
+            ctx2d.beginPath();
+            ctx2d.ellipse(x, cy, 8.5, 6.5, -0.2, 0, Math.PI * 2);
+            if (hollow) {{
+              ctx2d.fillStyle = "#ffffff";
+              ctx2d.fill();
+              ctx2d.stroke();
+            }} else {{
+              ctx2d.fill();
+            }}
+
+            // Nyújtási pont (•) a hangfej mellett
+            if (isDotted) {{
+              ctx2d.beginPath();
+              ctx2d.arc(x + 13, cy - 1, 2.8, 0, Math.PI * 2);
+              ctx2d.fill();
+            }}
+
+            // Szár és zászló
+            if (item.beats < 4.0) {{
+              const up = cy >= 100;
+              const sx = up ? x + 8 : x - 8;
+              const sy2 = up ? cy - 35 : cy + 35;
+              ctx2d.beginPath(); ctx2d.moveTo(sx, cy); ctx2d.lineTo(sx, sy2); ctx2d.stroke();
+              if (item.beats <= 0.5) {{
+                const fy = up ? sy2 + 9 : sy2 - 9;
+                ctx2d.beginPath(); ctx2d.moveTo(sx, sy2); ctx2d.lineTo(sx + 8, fy); ctx2d.stroke();
+              }}
+            }}
+
+            // Triola "3"-as jelzés
+            if (isTriplet) {{
+              ctx2d.fillStyle = "#ea580c";
+              ctx2d.font = "bold 12px sans-serif";
+              ctx2d.fillText("3", x, 48);
+            }}
+
+            // Feliratok alul
+            ctx2d.fillStyle = color;
+            ctx2d.font = "bold 11.5px sans-serif";
+            ctx2d.fillText(item.note, x, 190);
+
+            ctx2d.fillStyle = "#64748b";
+            ctx2d.font = "10px sans-serif";
+            const badgeLabel = isTriplet ? "triola" : (isDotted ? item.beats + "ü (•)" : item.beats + "ü");
+            ctx2d.fillText(badgeLabel, x, 207);
+          }}
+
+          x += stepX;
         }});
       }}
 
-      function playSequence(mode) {{
+      function playV2(mode) {{
         activeMode = mode;
-        const list = mode === "orig" ? origNotes : modNotes;
+        const list = mode === "orig" ? origList : modList;
         if (!list.length) return;
 
         const actx = getAudioCtx();
@@ -645,28 +788,31 @@ with tab2:
 
         statusEl.textContent = mode === "orig" ? "🎼 Eredeti darab szól..." : "✨ Módosított verzió szól...";
 
-        list.forEach((n, idx) => {{
-          const dur = Math.max(0.16, n.beats * beatSec * 0.92);
-          triggerPianoNote(actx, n.midi, t, dur);
+        list.forEach((item, idx) => {{
+          const dur = Math.max(0.14, item.beats * beatSec * 0.90);
+          if (!item.is_rest) {{
+            triggerPianoNote(actx, item.midi, t, dur);
+          }}
 
           const ms = (t - actx.currentTime) * 1000;
-          setTimeout(() => {{ activeIdx = idx; renderLab(); }}, Math.max(0, ms));
-          t += n.beats * beatSec;
+          setTimeout(() => {{ activeIdx = idx; renderV2(); }}, Math.max(0, ms));
+          t += item.beats * beatSec;
         }});
 
         const totalMs = (t - actx.currentTime) * 1000;
         setTimeout(() => {{
           activeIdx = -1;
-          statusEl.textContent = "🎹 Akusztikus zongora kész (" + tempo + " BPM)";
-          renderLab();
+          statusEl.textContent = "🎹 Zongora kész (" + tempo + " BPM) • • = nyújtás • 3 = triola • 𝄽 = szünet";
+          renderV2();
         }}, Math.max(0, totalMs + 80));
       }}
 
-      document.getElementById("play_orig").onclick = () => playSequence("orig");
-      document.getElementById("play_mod").onclick = () => playSequence("mod");
+      document.getElementById("v2_play_orig").onclick = () => playV2("orig");
+      document.getElementById("v2_play_mod").onclick = () => playV2("mod");
 
-      renderLab();
+      renderV2();
     }})();
     </script>
     """
-    components.html(html_lab, height=305)
+    components.html(html_lab_v2, height=310)
+
