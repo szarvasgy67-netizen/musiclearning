@@ -105,6 +105,8 @@ with tab1:
       const badge = document.getElementById("hover_badge");
       const seqText = document.getElementById("note_sequence_text");
       const NS = "http://w3.org";
+      const lineY =;
+
 
       const lineY =;
       const bottomLineY = 137;
