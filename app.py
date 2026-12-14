@@ -389,6 +389,21 @@ with tab2:
     )
 
     if source_mode.startswith("📂"):
+        with st.container(border=True):
+            st.markdown("**🌐 Ingyenes MIDI kottatárak (tölts le egy `.mid` fájlt, majd húzd be alulra!):**")
+            b_col1, b_col2, b_col3 = st.columns([1.2, 1.2, 1.6])
+            with b_col1:
+                st.link_button("🎵 BitMidi megnyitása", "https://bitmidi.com", use_container_width=True)
+            with b_col2:
+                st.link_button("🎼 Kunst der Fuge megnyitása", "https://kunstderfuge.com", use_container_width=True)
+            with b_col3:
+                show_embed = st.toggle("🖥️ Beépített böngészőablak mutatása", value=False)
+
+            if show_embed:
+                site_choice = st.radio("Melyik oldal jelenjen meg itt?", ["BitMidi", "Kunst der Fuge"], horizontal=True)
+                target_url = "https://bitmidi.com" if site_choice == "BitMidi" else "https://kunstderfuge.com"
+                components.iframe(target_url, height=420, scrolling=True)
+
         uploaded_mid = st.file_uploader("Tölts fel egy teljes .mid zongorafájlt:", type=["mid", "midi"])
         if uploaded_mid is not None:
             mid_bpm, full_melody = parse_midi_bytes(uploaded_mid.read())
@@ -407,8 +422,9 @@ with tab2:
             base_tempo = max(50, min(190, mid_bpm))
             selected_piece_name = f"MIDI: {uploaded_mid.name} (Oldal {page_num})"
         else:
-            st.info("👆 Tölts fel bármilyen `.mid` fájlt, és a program automatikusan 4 soros kottaoldalakra tördeli!")
+            st.info("👆 Nyisd meg valamelyik MIDI oldalt a fenti gombokkal, tölts le egy darabot, és húzd ide!")
             st.stop()
+
     else:
         f1, f2 = st.columns([1, 2])
         with f1:
