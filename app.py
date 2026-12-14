@@ -382,17 +382,48 @@ with tab2:
     st.header("📦 Zenei Adalékanyag-Raktár & Ütemhatár-Őrző Labor")
     st.write("Bármilyen zenei adalékanyagot (szünetet, triolát, nyújtást, nyolcadokat) betehetsz a kottába, de **a rendszer nem engedi, hogy kiszaladj a 4/4-es ütemből**!")
 
-    f1, f2 = st.columns([1, 2])
-    with f1:
-        level_filter = st.radio("Nehézségi szint:", ["Mind (50)", "Kezdő", "Haladó", "Mester"], horizontal=True)
-    with f2:
-        filtered_names = [
-            name for name, data in PIANO_PIECES.items()
-            if level_filter == "Mind (50)" or data["level"] == level_filter
-        ]
-        selected_piece_name = st.selectbox("Válassz zongoraművet:", filtered_names)
+    source_mode = st.radio(
+        "Forrás kiválasztása:",
+        ["📚 Beépített 50 zongoramű", "📂 Saját teljes MIDI fájl (.mid) feltöltése"],
+        horizontal=True,
+    )
 
-    piece_data = PIANO_PIECES[selected_piece_name]
+    if source_mode.startswith("📂"):
+        uploaded_mid = st.file_uploader("Tölts fel egy teljes .mid zongorafájlt:", type=["mid", "midi"])
+        if uploaded_mid is not None:
+            mid_bpm, full_melody = parse_midi_bytes(uploaded_mid.read())
+            if not full_melody:
+                st.error("Nem sikerült dallamhangokat kiolvasni ebből a MIDI fájlból.")
+                st.stop()
+
+            page_size = 32  # 4 kottasor / oldal (8 hang/sor)
+            total_pages = max(1, (len(full_melody) + page_size - 1) // page_size)
+            page_num = st.number_input(
+                f"Kottaoldal kiválasztása (Összesen {len(full_melody)} hang, {total_pages} oldal):",
+                min_value=1, max_value=total_pages, value=1
+            )
+            start_i = (page_num - 1) * page_size
+            orig_raw = full_melody[start_i : start_i + page_size]
+            base_tempo = max(50, min(190, mid_bpm))
+            selected_piece_name = f"MIDI: {uploaded_mid.name} (Oldal {page_num})"
+        else:
+            st.info("👆 Tölts fel bármilyen `.mid` fájlt, és a program automatikusan 4 soros kottaoldalakra tördeli!")
+            st.stop()
+    else:
+        f1, f2 = st.columns([1, 2])
+        with f1:
+            level_filter = st.radio("Nehézségi szint:", ["Mind (50)", "Kezdő", "Haladó", "Mester"], horizontal=True)
+        with f2:
+            filtered_names = [
+                name for name, data in PIANO_PIECES.items()
+                if level_filter == "Mind (50)" or data["level"] == level_filter
+            ]
+            selected_piece_name = st.selectbox("Válassz zongoraművet:", filtered_names)
+
+        piece_data = PIANO_PIECES[selected_piece_name]
+        orig_raw = list(piece_data["notes"])
+        base_tempo = piece_data["tempo"]
+
     orig_raw = list(piece_data["notes"])
     base_tempo = piece_data["tempo"]
 
