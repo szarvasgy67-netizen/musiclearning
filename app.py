@@ -2,6 +2,8 @@ import json
 import streamlit as st
 import streamlit.components.v1 as components
 from piano_db import PIANO_PIECES
+from midi_loader import parse_midi_bytes
+
 
 st.set_page_config(page_title="Interaktív Kottarajzoló & Zongora Labor", page_icon="🎼", layout="wide")
 
