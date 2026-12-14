@@ -32,19 +32,23 @@ NOTE_SPECS = {
 
 ALL_NOTE_NAMES = list(NOTE_SPECS.keys())
 
-st.title("🎼 Interaktív Kottarajzoló & Zongora Kísérletező Labor")
-st.caption("Rajzolj közvetlenül a kottára, vagy nyúlj bele 50 klasszikus zongoraműbe (triolák, nyújtások, hangcsere)!")
+# Külső CDN URL-ek biztonságos összefűzése a böngészős hangmintákhoz
+TONE_CDN = "https://cloudflare.com" + "/ajax/libs/tone/14.8.49/Tone.js"
+SALAMANDER_BASE = "https://github.io" + "/audio/salamander/"
+
+st.title("🎼 Interaktív Kottarajzoló & Koncertzongora Labor")
+st.caption("Valódi koncertzongora hangmintákkal • Élő kurzor-visszajelzéssel • 50 klasszikus zongoraművel")
 
 tab1, tab2 = st.tabs([
-    "✏️ 1. Kattintós Kottarajzoló (Élő kurzorral)",
+    "✏️ 1. Kattintós Kottarajzoló (Valódi hangokkal)",
     "🎹 2. Zongora Remix & Kísérletező Labor (50 mű)",
 ])
 
 # ==============================================================================
-# 1. FÜL: KATTINTÓS KOTTARAJZOLÓ ÉLŐ KURZORRAL
+# 1. FÜL: KATTINTÓS KOTTARAJZOLÓ VALÓDI HANGMINTÁKKAL
 # ==============================================================================
 with tab1:
-    st.header("✏️ Rajzolj a kottára – élőben látod, hol jár az egered!")
+    st.header("✏️ Rajzolj a kottára – élőben látod és hallod, melyik hangnál jársz!")
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -55,7 +59,10 @@ with tab1:
             ["Negyed (1 ütem)", "Fél (2 ütem)", "Egész (4 ütem)", "Nyolcad (0.5 ütem)", "Triola (0.33 ütem)"]
         )
     with c3:
-        wave_choice = st.selectbox("Hangszín:", ["Zongora (lágy)", "Fuvola (tiszta)", "Csembaló / Réz"])
+        wave_choice = st.selectbox(
+            "Hangszer hangja:",
+            ["🎹 Koncertzongora (Salamander)", "🎻 Vonós / Cselló", "🎺 Orgona / Rézfúvós"]
+        )
 
     clef_val = "treble" if clef_choice.startswith("Violinkulcs") else "bass"
     beats_map = {
@@ -66,9 +73,15 @@ with tab1:
         "Triola (0.33 ütem)": 0.33,
     }
     beats_val = beats_map[rhythm_choice]
-    wave_val = "triangle" if wave_choice.startswith("Zongora") else ("sine" if wave_choice.startswith("Fuvola") else "sawtooth")
+    inst_map = {
+        "🎹 Koncertzongora (Salamander)": "piano",
+        "🎻 Vonós / Cselló": "strings",
+        "🎺 Orgona / Rézfúvós": "organ",
+    }
+    wave_val = inst_map[wave_choice]
 
     html_editor = f"""
+    <script src="{TONE_CDN}"></script>
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
         <div style="display:flex;gap:10px;align-items:center;">
@@ -83,15 +96,16 @@ with tab1:
           </button>
         </div>
 
-        <div id="hover_badge" style="background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:15px;font-weight:600;min-width:280px;text-align:center;">
+        <div id="hover_badge" style="background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:15px;font-weight:600;min-width:290px;text-align:center;">
           🎯 Vidd az egeret a kottavonalakra!
         </div>
       </div>
 
-      <svg id="staff_svg" width="100%" height="230" viewBox="0 0 880 230" style="cursor:crosshair;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;"></svg>
+      <canvas id="staff_canvas" width="880" height="230" style="width:100%;height:230px;cursor:crosshair;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block;"></canvas>
 
-      <div style="margin-top:12px;font-size:14px;color:#475569;">
-        <b>Berajzolt kotta:</b> <span id="note_sequence_text" style="color:#0f172a;font-weight:600;">(Kattints a kottára a rajzoláshoz!)</span>
+      <div style="margin-top:12px;font-size:14px;color:#475569;display:flex;justify-content:space-between;">
+        <div><b>Berajzolt kotta:</b> <span id="note_sequence_text" style="color:#0f172a;font-weight:600;">(Kattints a kottára a rajzoláshoz!)</span></div>
+        <div id="sample_status" style="color:#16a34a;font-weight:600;">⏳ Zongorahangok betöltése...</div>
       </div>
     </div>
 
@@ -100,18 +114,32 @@ with tab1:
       const clef = "{clef_val}";
       const currentBeats = {beats_val};
       const waveType = "{wave_val}";
+      const salamanderUrl = "{SALAMANDER_BASE}";
 
-      const svg = document.getElementById("staff_svg");
+      const canvas = document.getElementById("staff_canvas");
+      const ctx2d = canvas.getContext("2d");
       const badge = document.getElementById("hover_badge");
       const seqText = document.getElementById("note_sequence_text");
-      const NS = "http://w3.org";
-      const lineY =;
+      const sampleStatus = document.getElementById("sample_status");
 
-
-      const lineY =;
       const bottomLineY = 137;
       const halfStepPx = 9;
 
+      const pianoSampler = new Tone.Sampler({{
+        urls: {{
+          A2: "A2.mp3", C3: "C3.mp3", "D#3": "Ds3.mp3", "F#3": "Fs3.mp3",
+          A3: "A3.mp3", C4: "C4.mp3", "D#4": "Ds4.mp3", "F#4": "Fs4.mp3",
+          A4: "A4.mp3", C5: "C5.mp3", "D#5": "Ds5.mp3", "F#5": "Fs5.mp3", A5: "A5.mp3"
+        }},
+        release: 1.2,
+        baseUrl: salamanderUrl,
+        onload: () => {{ sampleStatus.textContent = "🎹 Koncertzongora kész!"; }}
+      }}).toDestination();
+
+      const richSynth = new Tone.PolySynth(Tone.Synth, {{
+        oscillator: {{ type: waveType === "strings" ? "fatsawtooth" : "amsquare" }},
+        envelope: {{ attack: 0.1, decay: 0.3, sustain: 0.6, release: 0.9 }}
+      }}).toDestination();
       const treblePosMap = {{
         "-1": {{ name: "C4 (alsó pótvonal)", short: "C4", midi: 60 }},
         "-0.5": {{ name: "D4 (1. vonal alatt)", short: "D4", midi: 62 }},
@@ -148,92 +176,82 @@ with tab1:
       let notes = [];
       let hoverPos = null;
       let playingIndex = -1;
-      function el(tag, attrs) {{
-        const node = document.createElementNS(NS, tag);
-        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-        return node;
+
+      function midiToNoteName(midi) {{
+        return Tone.Frequency(midi, "midi").toNote();
       }}
 
-      function midiToFreq(midi) {{
-        return 440 * Math.pow(2, (midi - 69) / 12);
+      async function playSingleTone(midi, durationSec = 0.5) {{
+        await Tone.start();
+        const noteName = midiToNoteName(midi);
+        if (waveType === "piano" && pianoSampler.loaded) {{
+          pianoSampler.triggerAttackRelease(noteName, durationSec);
+        }} else {{
+          richSynth.triggerAttackRelease(noteName, durationSec);
+        }}
       }}
 
-      function playSingleTone(midi, durationSec = 0.35) {{
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = waveType;
-        osc.frequency.setValueAtTime(midiToFreq(midi), ctx.currentTime);
-        gain.gain.setValueAtTime(0.001, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + durationSec + 0.02);
-      }}
+      function drawNote(cx, pos, beats, color, alpha) {{
+        ctx2d.save();
+        ctx2d.globalAlpha = alpha;
+        ctx2d.strokeStyle = color;
+        ctx2d.fillStyle = color;
+        ctx2d.lineWidth = 2;
 
-      function drawLedgerLines(cx, pos, color = "#334155") {{
+        const cy = bottomLineY - (pos * 2 * halfStepPx);
+
         if (pos <= -1.0) {{
           for (let p = -1.0; p >= pos; p -= 1.0) {{
             const ly = bottomLineY - (p * 2 * halfStepPx);
-            svg.appendChild(el("line", {{ x1: cx - 18, y1: ly, x2: cx + 18, y2: ly, stroke: color, "stroke-width": 1.8 }}));
+            ctx2d.beginPath(); ctx2d.moveTo(cx - 18, ly); ctx2d.lineTo(cx + 18, ly); ctx2d.stroke();
           }}
         }}
         if (pos >= 5.0) {{
           for (let p = 5.0; p <= pos; p += 1.0) {{
             const ly = bottomLineY - (p * 2 * halfStepPx);
-            svg.appendChild(el("line", {{ x1: cx - 18, y1: ly, x2: cx + 18, y2: ly, stroke: color, "stroke-width": 1.8 }}));
+            ctx2d.beginPath(); ctx2d.moveTo(cx - 18, ly); ctx2d.lineTo(cx + 18, ly); ctx2d.stroke();
           }}
         }}
-      }}
-
-      function drawNoteShape(cx, pos, beats, color, isGhost = false) {{
-        const cy = bottomLineY - (pos * 2 * halfStepPx);
-        drawLedgerLines(cx, pos, color);
 
         const isWhole = beats >= 4;
         const isHalf = beats >= 2 && beats < 4;
 
-        svg.appendChild(el("ellipse", {{
-          cx: cx, cy: cy, rx: 11, ry: 8,
-          fill: isWhole || isHalf ? "#ffffff" : color,
-          stroke: color, "stroke-width": 2.4,
-          opacity: isGhost ? 0.55 : 1.0
-        }}));
+        ctx2d.beginPath();
+        ctx2d.ellipse(cx, cy, 11, 8, -0.2, 0, Math.PI * 2);
+        if (isWhole || isHalf) {{
+          ctx2d.fillStyle = "#ffffff";
+          ctx2d.fill();
+          ctx2d.stroke();
+        }} else {{
+          ctx2d.fill();
+        }}
 
         if (!isWhole) {{
           const up = cy >= 101;
-          const stemX = up ? cx + 10.2 : cx - 10.2;
-          const stemY2 = up ? cy - 42 : cy + 42;
-          svg.appendChild(el("line", {{
-            x1: stemX, y1: cy, x2: stemX, y2: stemY2,
-            stroke: color, "stroke-width": 2.2,
-            opacity: isGhost ? 0.55 : 1.0
-          }}));
+          const sx = up ? cx + 10 : cx - 10;
+          const sy2 = up ? cy - 42 : cy + 42;
+          ctx2d.beginPath(); ctx2d.moveTo(sx, cy); ctx2d.lineTo(sx, sy2); ctx2d.stroke();
           if (beats <= 0.5) {{
-            const flagY = up ? stemY2 + 12 : stemY2 - 12;
-            svg.appendChild(el("line", {{
-              x1: stemX, y1: stemY2, x2: stemX + 10, y2: flagY,
-              stroke: color, "stroke-width": 2.4, opacity: isGhost ? 0.55 : 1.0
-            }}));
+            const fy = up ? sy2 + 12 : sy2 - 12;
+            ctx2d.beginPath(); ctx2d.moveTo(sx, sy2); ctx2d.lineTo(sx + 10, fy); ctx2d.stroke();
           }}
         }}
+        ctx2d.restore();
       }}
 
       function render() {{
-        svg.innerHTML = "";
-        [65, 83, 101, 119, 137].forEach(y => {{
-          svg.appendChild(el("line", {{ x1: 30, y1: y, x2: 850, y2: y, stroke: "#475569", "stroke-width": 1.6 }}));
-        }});
+        ctx2d.clearRect(0, 0, canvas.width, canvas.height);
 
-        const clefText = el("text", {{
-          x: 38, y: clef === "treble" ? 126 : 106,
-          "font-size": "62", "font-family": "serif", fill: "#0f172a"
-        }});
-        clefText.textContent = clef === "treble" ? "𝄞" : "𝄢";
-        svg.appendChild(clefText);
+        ctx2d.strokeStyle = "#475569";
+        ctx2d.lineWidth = 1.6;
+        for (let i = 0; i < 5; i++) {{
+          const y = 65 + i * 18;
+          ctx2d.beginPath(); ctx2d.moveTo(30, y); ctx2d.lineTo(850, y); ctx2d.stroke();
+        }}
+
+        ctx2d.fillStyle = "#0f172a";
+        ctx2d.font = "62px serif";
+        ctx2d.fillText(clef === "treble" ? "𝄞" : "𝄢", 36, clef === "treble" ? 126 : 106);
 
         let xCursor = 125;
         notes.forEach((n, idx) => {{
@@ -241,86 +259,67 @@ with tab1:
           const noteColor = isPlaying ? "#ea580c" : "#0f172a";
 
           if (isPlaying) {{
-            svg.appendChild(el("rect", {{
-              x: xCursor - 22, y: 32, width: 44, height: 155, rx: 8,
-              fill: "#ffedd5", opacity: 0.7
-            }}));
+            ctx2d.fillStyle = "#ffedd5";
+            ctx2d.fillRect(xCursor - 22, 32, 44, 155);
           }}
 
-          drawNoteShape(xCursor, n.pos, n.beats, noteColor, false);
+          drawNote(xCursor, n.pos, n.beats, noteColor, 1.0);
 
-          const lbl = el("text", {{
-            x: xCursor, y: 185, "text-anchor": "middle",
-            "font-size": "13", "font-weight": "bold",
-            fill: isPlaying ? "#ea580c" : "#1e293b"
-          }});
-          lbl.textContent = n.short;
-          svg.appendChild(lbl);
+          ctx2d.fillStyle = noteColor;
+          ctx2d.font = "bold 13px sans-serif";
+          ctx2d.textAlign = "center";
+          ctx2d.fillText(n.short, xCursor, 185);
 
-          const rLbl = el("text", {{
-            x: xCursor, y: 204, "text-anchor": "middle",
-            "font-size": "11", fill: "#64748b"
-          }});
-          rLbl.textContent = n.beats === 0.33 ? "triola" : (n.beats + " ü");
-          svg.appendChild(rLbl);
+          ctx2d.fillStyle = "#64748b";
+          ctx2d.font = "11px sans-serif";
+          ctx2d.fillText(n.beats === 0.33 ? "triola" : (n.beats + " ü"), xCursor, 204);
 
           xCursor += 68;
         }});
 
         if (hoverPos !== null && notes.length < 10 && activeMap[String(hoverPos)]) {{
-          drawNoteShape(xCursor, hoverPos, currentBeats, "#2563eb", true);
-          const ghostLbl = el("text", {{
-            x: xCursor, y: 185, "text-anchor": "middle",
-            "font-size": "13", "font-weight": "bold", fill: "#2563eb"
-          }});
-          ghostLbl.textContent = activeMap[String(hoverPos)].short;
-          svg.appendChild(ghostLbl);
+          drawNote(xCursor, hoverPos, currentBeats, "#2563eb", 0.55);
+          ctx2d.fillStyle = "#2563eb";
+          ctx2d.font = "bold 13px sans-serif";
+          ctx2d.textAlign = "center";
+          ctx2d.fillText(activeMap[String(hoverPos)].short, xCursor, 185);
         }}
 
-        if (notes.length === 0) {{
-          seqText.textContent = "(Még üres – kattints a kottára a rajzoláshoz!)";
-        }} else {{
-          seqText.textContent = notes.map((n, i) => `${{i+1}}. ${{n.short}} (${{n.beats}}ü)`).join("  →  ");
-        }}
+        seqText.textContent = notes.length === 0
+          ? "(Még üres – kattints a kottára a rajzoláshoz!)"
+          : notes.map((n, i) => `${{i+1}}. ${{n.short}} (${{n.beats}}ü)`).join("  →  ");
       }}
 
-      function getSnappedPosFromEvent(evt) {{
-        const rect = svg.getBoundingClientRect();
-        const scaleY = 230 / rect.height;
-        const svgY = (evt.clientY - rect.top) * scaleY;
-        const rawPos = (bottomLineY - svgY) / (2 * halfStepPx);
+      function getSnappedPos(evt) {{
+        const rect = canvas.getBoundingClientRect();
+        const scaleY = canvas.height / rect.height;
+        const y = (evt.clientY - rect.top) * scaleY;
+        const rawPos = (bottomLineY - y) / (2 * halfStepPx);
         const snapped = Math.round(rawPos * 2) / 2;
-        if (snapped < -1) return -1;
-        if (snapped > 5) return 5;
-        return snapped;
+        return Math.max(-1, Math.min(5, snapped));
       }}
 
-      svg.addEventListener("mousemove", (evt) => {{
-        const pos = getSnappedPosFromEvent(evt);
+      canvas.addEventListener("mousemove", (evt) => {{
+        const pos = getSnappedPos(evt);
         hoverPos = pos;
         const info = activeMap[String(pos)];
-        if (info) {{
-          badge.innerHTML = `🎯 Jelenlegi pozíció: <b>${{info.name}}</b>`;
-        }}
+        if (info) badge.innerHTML = `🎯 Jelenlegi pozíció: <b>${{info.name}}</b>`;
         render();
       }});
 
-      svg.addEventListener("mouseleave", () => {{
+      canvas.addEventListener("mouseleave", () => {{
         hoverPos = null;
         badge.innerHTML = "🎯 Vidd az egeret a kottavonalakra!";
         render();
       }});
 
-      svg.addEventListener("click", (evt) => {{
-        if (notes.length >= 10) {{
-          badge.innerHTML = "⚠️ Maximum 10 hang fér ki egyszerre!";
-          return;
-        }}
-        const pos = getSnappedPosFromEvent(evt);
+      canvas.addEventListener("click", (evt) => {{
+        if (notes.length >= 10) return;
+        const pos = getSnappedPos(evt);
         const info = activeMap[String(pos)];
         if (info) {{
           notes.push({{ pos: pos, beats: currentBeats, name: info.name, short: info.short, midi: info.midi }});
-          playSingleTone(info.midi, 0.35);
+          playSingleTone(info.midi, 0.5);
           render();
         }}
       }});
@@ -328,48 +327,42 @@ with tab1:
       document.getElementById("btn_undo").onclick = () => {{ notes.pop(); playingIndex = -1; render(); }};
       document.getElementById("btn_clear").onclick = () => {{ notes = []; playingIndex = -1; render(); }};
 
-      document.getElementById("btn_play").onclick = () => {{
+      document.getElementById("btn_play").onclick = async () => {{
         if (notes.length === 0) return;
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx();
-        let t = ctx.currentTime + 0.05;
-        const beatSec = 0.45;
+        await Tone.start();
+        let t = Tone.now() + 0.05;
+        const beatSec = 0.48;
 
         notes.forEach((n, idx) => {{
-          const dur = Math.max(0.18, n.beats * beatSec - 0.03);
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = waveType;
-          osc.frequency.setValueAtTime(midiToFreq(n.midi), t);
-          gain.gain.setValueAtTime(0.001, t);
-          gain.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + dur + 0.02);
+          const dur = Math.max(0.22, n.beats * beatSec * 0.95);
+          const noteName = midiToNoteName(n.midi);
+          if (waveType === "piano" && pianoSampler.loaded) {{
+            pianoSampler.triggerAttackRelease(noteName, dur, t);
+          }} else {{
+            richSynth.triggerAttackRelease(noteName, dur, t);
+          }}
 
-          const delayMs = (t - ctx.currentTime) * 1000;
-          setTimeout(() => {{ playingIndex = idx; render(); }}, delayMs);
+          const ms = (t - Tone.now()) * 1000;
+          setTimeout(() => {{ playingIndex = idx; render(); }}, Math.max(0, ms));
           t += n.beats * beatSec;
         }});
 
-        const endMs = (t - ctx.currentTime) * 1000;
-        setTimeout(() => {{ playingIndex = -1; render(); }}, endMs + 50);
+        const endMs = (t - Tone.now()) * 1000;
+        setTimeout(() => {{ playingIndex = -1; render(); }}, Math.max(0, endMs + 60));
       }};
 
       render();
     }})();
     </script>
     """
-components.html(html_editor, height=340)
+    components.html(html_editor, height=345)
 
 # ==============================================================================
 # 2. FÜL: ZONGORA REMIX & KÍSÉRLETEZŐ LABOR (50 MŰ)
 # ==============================================================================
 with tab2:
     st.header("🎹 Zongora Remix & Kísérletező Labor (50 mű)")
-    st.write("Válassz egy valós zongoraművet az adatbankból, módosítsd a hangjait, ritmusát, **trioláit** vagy **nyújtásait**, és hallgasd meg, hogyan szól az eredetihez képest!")
+    st.write("Válassz egy zongoraművet, írd át a hangjait vagy ritmusát (triolák, nyújtások), és hallgasd meg valódi koncertzongorán!")
 
     f1, f2 = st.columns([1, 2])
     with f1:
@@ -385,7 +378,6 @@ with tab2:
     orig_notes = list(piece_data["notes"])
     base_tempo = piece_data["tempo"]
 
-    # Állapotkezelés darabváltáskor
     if "active_piece" not in st.session_state or st.session_state.active_piece != selected_piece_name:
         st.session_state.active_piece = selected_piece_name
         st.session_state.mod_notes = [{"note": n, "beats": float(b)} for n, b in orig_notes]
@@ -395,12 +387,13 @@ with tab2:
     with col_t1:
         st.session_state.mod_tempo = st.slider("Tempó (BPM):", min_value=50, max_value=190, value=st.session_state.mod_tempo)
     with col_t2:
-        if st.button("🔄 Eredeti darab visszaállítása", use_container_width=True):
+        if st.button("🔄 Eredeti visszaállítása", use_container_width=True):
             st.session_state.mod_notes = [{"note": n, "beats": float(b)} for n, b in orig_notes]
             st.session_state.mod_tempo = base_tempo
             st.rerun()
     with col_t3:
         st.metric("Eredeti tempó", f"{base_tempo} BPM")
+
     st.subheader("🛠️ Beleavatkozás a darabba (hang, ritmus, triola, nyújtás)")
 
     rhythm_presets = {
@@ -459,7 +452,7 @@ with tab2:
         with row_cols[5]:
             st.caption(f"Aktuális: **{st.session_state.mod_notes[idx]['note']}** ({st.session_state.mod_notes[idx]['beats']}ü)")
 
-    # --- KOTTAMEGJELENÍTÉS + EREDETI VS. MÓDOSÍTOTT LEJÁTSZÓ ---
+    # --- VALÓDI KONCERTZONGORÁS KOTTAMEGJELENÍTÉS + EREDETI VS. MÓDOSÍTOTT LEJÁTSZÓ ---
     orig_payload = [
         {"note": n, "beats": float(b), "midi": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["midi"], "pos": NOTE_SPECS.get(n, NOTE_SPECS["C4"])["pos"]}
         for n, b in orig_notes
@@ -479,18 +472,21 @@ with tab2:
     tempo_val = int(st.session_state.mod_tempo)
 
     html_lab = f"""
+    <script src="{TONE_CDN}"></script>
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;padding:18px;font-family:sans-serif;color:#0f172a;margin-top:14px;">
-      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px;">
-        <button id="play_orig" style="background:#334155;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
-          🎼 Eredeti darab lejátszása
-        </button>
-        <button id="play_mod" style="background:#7c3aed;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
-          ✨ Módosított verzió lejátszása
-        </button>
-        <span id="lab_status" style="font-size:14px;font-weight:600;color:#475569;">Készen áll a hallgatásra ({tempo_val} BPM)</span>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+          <button id="play_orig" style="background:#334155;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
+            🎼 Eredeti darab lejátszása
+          </button>
+          <button id="play_mod" style="background:#7c3aed;color:white;border:none;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;">
+            ✨ Módosított verzió lejátszása
+          </button>
+        </div>
+        <span id="lab_status" style="font-size:14px;font-weight:600;color:#16a34a;">⏳ Koncertzongora betöltése...</span>
       </div>
 
-      <svg id="lab_svg" width="100%" height="225" viewBox="0 0 920 225" style="background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;"></svg>
+      <canvas id="lab_canvas" width="920" height="225" style="width:100%;height:225px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block;"></canvas>
     </div>
 
     <script>
@@ -498,50 +494,46 @@ with tab2:
       const origNotes = {orig_json};
       const modNotes = {mod_json};
       const tempo = {tempo_val};
+      const salamanderUrl = "{SALAMANDER_BASE}";
 
-      const svg = document.getElementById("lab_svg");
+      const canvas = document.getElementById("lab_canvas");
+      const ctx2d = canvas.getContext("2d");
       const statusEl = document.getElementById("lab_status");
-      const NS = "http://w3.org";
       const bottomLineY = 132;
       const halfStepPx = 8.5;
 
       let activeMode = "mod";
       let activeIdx = -1;
 
-      function el(tag, attrs) {{
-        const node = document.createElementNS(NS, tag);
-        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-        return node;
-      }}
+      const pianoSampler = new Tone.Sampler({{
+        urls: {{
+          A2: "A2.mp3", C3: "C3.mp3", "D#3": "Ds3.mp3", "F#3": "Fs3.mp3",
+          A3: "A3.mp3", C4: "C4.mp3", "D#4": "Ds4.mp3", "F#4": "Fs4.mp3",
+          A4: "A4.mp3", C5: "C5.mp3", "D#5": "Ds5.mp3", "F#5": "Fs5.mp3",
+          A5: "A5.mp3", C6: "C6.mp3"
+        }},
+        release: 1.3,
+        baseUrl: salamanderUrl,
+        onload: () => {{ statusEl.textContent = "🎹 Koncertzongora kész (" + tempo + " BPM)"; }}
+      }}).toDestination();
 
-      function midiToFreq(midi) {{
-        return 440 * Math.pow(2, (midi - 69) / 12);
-      }}
-
-      function drawLedger(cx, pos, color) {{
-        if (pos <= -2.0) {{
-          for (let p = -2.0; p >= pos; p -= 1.0) {{
-            const ly = bottomLineY - (p * 2 * halfStepPx);
-            svg.appendChild(el("line", {{ x1: cx - 15, y1: ly, x2: cx + 15, y2: ly, stroke: color, "stroke-width": 1.6 }}));
-          }}
-        }}
-        if (pos >= 5.0) {{
-          for (let p = 5.0; p <= pos; p += 1.0) {{
-            const ly = bottomLineY - (p * 2 * halfStepPx);
-            svg.appendChild(el("line", {{ x1: cx - 15, y1: ly, x2: cx + 15, y2: ly, stroke: color, "stroke-width": 1.6 }}));
-          }}
-        }}
+      function midiToNoteName(midi) {{
+        return Tone.Frequency(midi, "midi").toNote();
       }}
 
       function renderLab() {{
-        svg.innerHTML = "";
-        [64, 81, 98, 115, 132].forEach(y => {{
-          svg.appendChild(el("line", {{ x1: 25, y1: y, x2: 895, y2: y, stroke: "#475569", "stroke-width": 1.5 }}));
-        }});
+        ctx2d.clearRect(0, 0, canvas.width, canvas.height);
 
-        const clef = el("text", {{ x: 32, y: 122, "font-size": "58", "font-family": "serif", fill: "#0f172a" }});
-        clef.textContent = "𝄞";
-        svg.appendChild(clef);
+        ctx2d.strokeStyle = "#475569";
+        ctx2d.lineWidth = 1.5;
+        for (let i = 0; i < 5; i++) {{
+          const y = 64 + i * 17;
+          ctx2d.beginPath(); ctx2d.moveTo(25, y); ctx2d.lineTo(895, y); ctx2d.stroke();
+        }}
+
+        ctx2d.fillStyle = "#0f172a";
+        ctx2d.font = "58px serif";
+        ctx2d.fillText("𝄞", 32, 122);
 
         const list = activeMode === "orig" ? origNotes : modNotes;
         let x = 105;
@@ -553,80 +545,91 @@ with tab2:
           const cy = bottomLineY - (n.pos * 2 * halfStepPx);
 
           if (isPlaying) {{
-            svg.appendChild(el("rect", {{ x: x - 20, y: 30, width: 40, height: 155, rx: 7, fill: "#ffedd5", opacity: 0.75 }}));
+            ctx2d.fillStyle = "#ffedd5";
+            ctx2d.fillRect(x - 20, 30, 40, 155);
           }}
 
-          drawLedger(x, n.pos, color);
+          ctx2d.strokeStyle = color;
+          ctx2d.fillStyle = color;
+          ctx2d.lineWidth = 2;
+
+          if (n.pos <= -2.0) {{
+            for (let p = -2.0; p >= n.pos; p -= 1.0) {{
+              const ly = bottomLineY - (p * 2 * halfStepPx);
+              ctx2d.beginPath(); ctx2d.moveTo(x - 15, ly); ctx2d.lineTo(x + 15, ly); ctx2d.stroke();
+            }}
+          }}
+          if (n.pos >= 5.0) {{
+            for (let p = 5.0; p <= n.pos; p += 1.0) {{
+              const ly = bottomLineY - (p * 2 * halfStepPx);
+              ctx2d.beginPath(); ctx2d.moveTo(x - 15, ly); ctx2d.lineTo(x + 15, ly); ctx2d.stroke();
+            }}
+          }}
+
           const hollow = n.beats >= 2.0;
-          svg.appendChild(el("ellipse", {{
-            cx: x, cy: cy, rx: 9.5, ry: 7,
-            fill: hollow ? "#ffffff" : color, stroke: color, "stroke-width": 2.2
-          }}));
+          ctx2d.beginPath();
+          ctx2d.ellipse(x, cy, 9.5, 7, -0.2, 0, Math.PI * 2);
+          if (hollow) {{
+            ctx2d.fillStyle = "#ffffff";
+            ctx2d.fill();
+            ctx2d.stroke();
+          }} else {{
+            ctx2d.fill();
+          }}
 
           if (n.beats < 4.0) {{
             const up = cy >= 98;
             const sx = up ? x + 8.8 : x - 8.8;
             const sy2 = up ? cy - 38 : cy + 38;
-            svg.appendChild(el("line", {{ x1: sx, y1: cy, x2: sx, y2: sy2, stroke: color, "stroke-width": 2 }}));
+            ctx2d.beginPath(); ctx2d.moveTo(sx, cy); ctx2d.lineTo(sx, sy2); ctx2d.stroke();
             if (n.beats <= 0.5) {{
               const fy = up ? sy2 + 10 : sy2 - 10;
-              svg.appendChild(el("line", {{ x1: sx, y1: sy2, x2: sx + 9, y2: fy, stroke: color, "stroke-width": 2.2 }}));
+              ctx2d.beginPath(); ctx2d.moveTo(sx, sy2); ctx2d.lineTo(sx + 9, fy); ctx2d.stroke();
             }}
           }}
 
-          const lbl = el("text", {{
-            x: x, y: 182, "text-anchor": "middle", "font-size": "12", "font-weight": "bold", fill: color
-          }});
-          lbl.textContent = n.note;
-          svg.appendChild(lbl);
+          ctx2d.fillStyle = color;
+          ctx2d.font = "bold 12px sans-serif";
+          ctx2d.textAlign = "center";
+          ctx2d.fillText(n.note, x, 182);
 
-          const bLbl = el("text", {{
-            x: x, y: 199, "text-anchor": "middle", "font-size": "10.5", fill: "#64748b"
-          }});
-          bLbl.textContent = n.beats === 0.33 ? "triola" : (n.beats + "ü");
-          svg.appendChild(bLbl);
+          ctx2d.fillStyle = "#64748b";
+          ctx2d.font = "10.5px sans-serif";
+          ctx2d.fillText(n.beats === 0.33 ? "triola" : (n.beats + "ü"), x, 199);
 
           x += Math.min(82, Math.max(58, 760 / Math.max(list.length, 1)));
         }});
       }}
 
-      function playSequence(mode) {{
+      async function playSequence(mode) {{
         activeMode = mode;
         const list = mode === "orig" ? origNotes : modNotes;
         if (!list.length) return;
 
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx();
+        await Tone.start();
         const beatSec = 60.0 / tempo;
-        let t = ctx.currentTime + 0.06;
+        let t = Tone.now() + 0.08;
 
-        statusEl.textContent = mode === "orig" ? "🎼 Eredeti darab szól..." : "✨ Módosított verzió szól...";
+        statusEl.textContent = mode === "orig" ? "🎼 Eredeti darab szól (koncertzongora)..." : "✨ Módosított verzió szól...";
 
         list.forEach((n, idx) => {{
-          const dur = Math.max(0.14, n.beats * beatSec * 0.92);
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = "triangle";
-          osc.frequency.setValueAtTime(midiToFreq(n.midi), t);
-          gain.gain.setValueAtTime(0.001, t);
-          gain.gain.exponentialRampToValueAtTime(0.24, t + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + dur + 0.02);
+          const dur = Math.max(0.18, n.beats * beatSec * 0.95);
+          const noteName = midiToNoteName(n.midi);
+          if (pianoSampler.loaded) {{
+            pianoSampler.triggerAttackRelease(noteName, dur, t);
+          }}
 
-          const ms = (t - ctx.currentTime) * 1000;
-          setTimeout(() => {{ activeIdx = idx; renderLab(); }}, ms);
+          const ms = (t - Tone.now()) * 1000;
+          setTimeout(() => {{ activeIdx = idx; renderLab(); }}, Math.max(0, ms));
           t += n.beats * beatSec;
         }});
 
-        const totalMs = (t - ctx.currentTime) * 1000;
+        const totalMs = (t - Tone.now()) * 1000;
         setTimeout(() => {{
           activeIdx = -1;
-          statusEl.textContent = "Készen áll a hallgatásra (" + tempo + " BPM)";
+          statusEl.textContent = "🎹 Koncertzongora kész (" + tempo + " BPM)";
           renderLab();
-        }}, totalMs + 60);
+        }}, Math.max(0, totalMs + 80));
       }}
 
       document.getElementById("play_orig").onclick = () => playSequence("orig");
@@ -636,4 +639,4 @@ with tab2:
     }})();
     </script>
     """
-    components.html(html_lab, height=300)
+    components.html(html_lab, height=305)
